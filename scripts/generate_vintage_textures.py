@@ -241,6 +241,116 @@ def gen_fence_vintage_stone(size=512):
     return save_png("fence_vintage_stone.png", img)
 
 
+# ---------------------------------------------------------------------------
+# 7. Vintage Vehicle & Prop Textures
+# ---------------------------------------------------------------------------
+def gen_weathered_paint(filename, base_rgb, faded_rgb, rust_rgb, grime_rgb, seed=300, stripe_band=None):
+    size = 512
+    v = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None]
+
+    mottle = fbm_2d(size, size, [(5, 5, 0.45), (14, 14, 0.35), (36, 36, 0.20)], seed=seed)
+    rust_n = fbm_2d(size, size, [(6, 6, 0.50), (18, 18, 0.30), (48, 48, 0.20)], seed=seed + 17)
+    streaks = fbm_2d(size, size, [(3, 22, 0.65), (8, 54, 0.35)], seed=seed + 31)
+
+    c_base = np.array(base_rgb, dtype=np.float32)
+    c_fade = np.array(faded_rgb, dtype=np.float32)
+    c_rust = np.array(rust_rgb, dtype=np.float32)
+    c_grime = np.array(grime_rgb, dtype=np.float32)
+
+    img = lerp_color(c_fade, c_base, 0.35 + 0.65 * mottle)
+
+    # Optional vintage horizontal livery stripe (e.g. fuel tanker hazard band)
+    if stripe_band is not None:
+        v0, v1, stripe_rgb = stripe_band
+        band_mask = ((v >= v0) & (v <= v1)).astype(np.float32)
+        c_stripe = np.array(stripe_rgb, dtype=np.float32)
+        img = lerp_color(img, c_stripe, band_mask * (0.85 + 0.15 * mottle))
+
+    # Rust speckles & weathered edge patches
+    rust_mask = np.clip((rust_n - 0.60) * 2.8, 0.0, 0.72)
+    img = lerp_color(img, c_rust, rust_mask * 0.65)
+
+    # Lower road-dust / splashback grime
+    low_grime = np.clip((0.26 - v) / 0.26, 0.0, 1.0) * (0.45 + 0.55 * streaks)
+    img = lerp_color(img, c_grime, low_grime * 0.62)
+
+    # Subtle vertical rain streaks
+    img *= (0.91 + 0.14 * streaks[:, :, None])
+    return save_png(filename, img)
+
+
+def gen_vehicle_tire_rubber(size=512):
+    mottle = fbm_2d(size, size, [(8, 8, 0.5), (24, 24, 0.3), (64, 64, 0.2)], seed=401)
+    dust = fbm_2d(size, size, [(5, 5, 0.6), (16, 16, 0.4)], seed=419)
+    c_rubber = np.array([0.07, 0.07, 0.075], dtype=np.float32)
+    c_dust = np.array([0.22, 0.20, 0.17], dtype=np.float32)
+    img = lerp_color(c_rubber, c_dust, np.clip((dust - 0.45) * 1.4, 0.0, 0.55) * mottle)
+    return save_png("vehicle_tire_rubber.png", img)
+
+
+def gen_road_vintage_asphalt(size=512):
+    """Weathered urban asphalt with aggregate grit, tire tracks, and subtle dark tar patches."""
+    v = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None]
+    mottle = fbm_2d(size, size, [(4, 4, 0.45), (12, 12, 0.30), (32, 32, 0.25)], seed=503)
+    grit = value_noise_2d(size, size, 192, 192, seed=521)
+    tar = fbm_2d(size, size, [(6, 6, 0.55), (18, 18, 0.45)], seed=541)
+
+    c_asph_a = np.array([0.16, 0.165, 0.175], dtype=np.float32)
+    c_asph_b = np.array([0.23, 0.23, 0.235], dtype=np.float32)
+    c_tar = np.array([0.09, 0.095, 0.10], dtype=np.float32)
+    c_dust = np.array([0.30, 0.28, 0.25], dtype=np.float32)
+
+    img = lerp_color(c_asph_a, c_asph_b, mottle)
+    # Dark tar patches
+    tar_mask = np.clip((tar - 0.64) * 3.0, 0.0, 0.55)
+    img = lerp_color(img, c_tar, tar_mask)
+    # Subtle dusty road edges along Y
+    edge_dust = np.clip(np.maximum((0.14 - v) / 0.14, (v - 0.86) / 0.14), 0.0, 1.0)
+    img = lerp_color(img, c_dust, edge_dust * 0.42 * mottle)
+    # Fine asphalt stone aggregate
+    img *= (0.86 + 0.28 * grit[:, :, None])
+    return save_png("road_vintage_asphalt.png", img)
+
+
+def gen_sidewalk_vintage_paver(size=512):
+    """Weathered sidewalk concrete paver texture with grain, subtle stains, and warm dust."""
+    mottle = fbm_2d(size, size, [(5, 5, 0.45), (14, 14, 0.35), (36, 36, 0.20)], seed=601)
+    grit = value_noise_2d(size, size, 160, 160, seed=617)
+    stain = fbm_2d(size, size, [(6, 6, 0.6), (18, 18, 0.4)], seed=631)
+
+    c_light = np.array([0.66, 0.62, 0.56], dtype=np.float32)
+    c_mid = np.array([0.52, 0.49, 0.44], dtype=np.float32)
+    c_grime = np.array([0.33, 0.31, 0.27], dtype=np.float32)
+
+    img = lerp_color(c_mid, c_light, mottle)
+    stain_mask = np.clip((stain - 0.58) * 2.2, 0.0, 0.55)
+    img = lerp_color(img, c_grime, stain_mask)
+    img *= (0.91 + 0.18 * grit[:, :, None])
+    return save_png("sidewalk_vintage_paver.png", img)
+
+
+def gen_pot_vintage_terracotta(size=512):
+    """Weathered clay terracotta pot with mineral white efflorescence and soil smudges."""
+    v = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None]
+    mottle = fbm_2d(size, size, [(5, 5, 0.5), (14, 14, 0.3), (36, 36, 0.2)], seed=701)
+    mineral = fbm_2d(size, size, [(6, 8, 0.55), (16, 20, 0.45)], seed=719)
+    grit = value_noise_2d(size, size, 128, 128, seed=733)
+
+    c_clay = np.array([0.68, 0.34, 0.20], dtype=np.float32)
+    c_dark = np.array([0.46, 0.21, 0.12], dtype=np.float32)
+    c_mineral = np.array([0.74, 0.68, 0.60], dtype=np.float32)
+
+    img = lerp_color(c_dark, c_clay, 0.3 + 0.7 * mottle)
+    # Mineral chalky white salt stains near upper/mid pot
+    min_mask = np.clip((mineral - 0.58) * 2.4, 0.0, 0.55) * (0.3 + 0.7 * v)
+    img = lerp_color(img, c_mineral, min_mask)
+    # Dark soil dampness near bottom
+    low_damp = np.clip((0.28 - v) / 0.28, 0.0, 1.0)
+    img = lerp_color(img, c_dark, low_damp * 0.55)
+    img *= (0.93 + 0.14 * grit[:, :, None])
+    return save_png("pot_vintage_terracotta.png", img)
+
+
 def main():
     print("=" * 64)
     print(f"Generating vintage textures into: {TEXTURE_DIR}")
@@ -251,6 +361,77 @@ def main():
     gen_fence_vintage_wood()
     gen_fence_vintage_iron()
     gen_fence_vintage_stone()
+
+    # Vehicles & additional street props
+    gen_weathered_paint(
+        "vehicle_sedan_vintage.png",
+        base_rgb=(0.30, 0.46, 0.44),     # Retro sage-teal sedan
+        faded_rgb=(0.42, 0.52, 0.48),
+        rust_rgb=(0.45, 0.21, 0.11),
+        grime_rgb=(0.24, 0.22, 0.19),
+        seed=301,
+    )
+    gen_weathered_paint(
+        "vehicle_blue_truck.png",
+        base_rgb=(0.13, 0.36, 0.68),     # Classic Korean 1-ton blue truck
+        faded_rgb=(0.24, 0.46, 0.72),
+        rust_rgb=(0.46, 0.20, 0.10),
+        grime_rgb=(0.22, 0.21, 0.19),
+        seed=313,
+    )
+    gen_weathered_paint(
+        "vehicle_tanker_red.png",
+        base_rgb=(0.68, 0.16, 0.13),     # Vintage fuel truck red cab
+        faded_rgb=(0.74, 0.28, 0.22),
+        rust_rgb=(0.38, 0.14, 0.07),
+        grime_rgb=(0.20, 0.18, 0.16),
+        seed=331,
+    )
+    gen_weathered_paint(
+        "vehicle_tanker_tank.png",
+        base_rgb=(0.74, 0.72, 0.66),     # Aged cream-silver fuel tank with vintage red stripe
+        faded_rgb=(0.62, 0.60, 0.55),
+        rust_rgb=(0.46, 0.22, 0.11),
+        grime_rgb=(0.26, 0.24, 0.21),
+        seed=347,
+        stripe_band=(0.43, 0.57, (0.76, 0.22, 0.12)),
+    )
+    gen_vehicle_tire_rubber()
+    gen_weathered_paint(
+        "prop_hydrant_red.png",
+        base_rgb=(0.72, 0.14, 0.12),     # Vintage chipped red hydrant / vending body
+        faded_rgb=(0.78, 0.28, 0.22),
+        rust_rgb=(0.42, 0.17, 0.08),
+        grime_rgb=(0.22, 0.20, 0.18),
+        seed=367,
+    )
+    gen_weathered_paint(
+        "prop_bus_sign_blue.png",
+        base_rgb=(0.14, 0.34, 0.62),     # Vintage Korean bus stop enamel blue
+        faded_rgb=(0.26, 0.44, 0.66),
+        rust_rgb=(0.44, 0.20, 0.10),
+        grime_rgb=(0.24, 0.23, 0.21),
+        seed=383,
+    )
+    gen_weathered_paint(
+        "prop_vending_cream.png",
+        base_rgb=(0.82, 0.79, 0.72),     # Vintage off-white vending machine panel
+        faded_rgb=(0.72, 0.69, 0.62),
+        rust_rgb=(0.46, 0.22, 0.11),
+        grime_rgb=(0.28, 0.26, 0.23),
+        seed=397,
+    )
+    gen_weathered_paint(
+        "trash_vintage_body.png",
+        base_rgb=(0.34, 0.42, 0.44),     # Weathered municipal steel trash bin body
+        faded_rgb=(0.44, 0.48, 0.48),
+        rust_rgb=(0.46, 0.21, 0.10),
+        grime_rgb=(0.20, 0.19, 0.17),
+        seed=433,
+    )
+    gen_road_vintage_asphalt()
+    gen_sidewalk_vintage_paver()
+    gen_pot_vintage_terracotta()
     print("=" * 64)
     print("Done generating vintage textures!")
     print("=" * 64)

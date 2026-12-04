@@ -15,7 +15,7 @@ Usage (Inside Blender Scripting Workspace):
 import os
 import math
 import bpy
-from mathutils import Vector
+from mathutils import Vector, Matrix
 
 
 # ---------------------------------------------------------------------------
@@ -179,19 +179,50 @@ def setup_lighting_and_camera(col_lc):
     sun_obj.rotation_euler = (math.radians(52.0), math.radians(12.0), math.radians(-38.0))
     col_lc.objects.link(sun_obj)
 
-    # Hero Camera: unobstructed 3/4 perspective from the road looking toward the North sidewalk
-    # Frames road, curbstone, sidewalk, mailbox, trash can, trees, utility poles + wires, flower pots, fence, and lawn
+    # Hero Camera: unobstructed 3/4 street view framing all 3 vehicles & all sidewalk props
     cam_data = bpy.data.cameras.new("Street_Hero_Camera")
-    cam_data.lens = 28.0
+    cam_data.lens = 26.0
     cam_data.clip_end = 200.0
     cam_obj = bpy.data.objects.new("Street_Hero_Camera", cam_data)
-    cam_obj.location = Vector((-8.8, -1.8, 3.2))
+    cam_obj.location = Vector((-10.8, -2.6, 3.7))
 
-    target = Vector((1.6, 4.6, 1.85))
+    target = Vector((1.6, 3.0, 1.65))
     direction = target - cam_obj.location
     cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     col_lc.objects.link(cam_obj)
     bpy.context.scene.camera = cam_obj
+
+
+def add_crosswalk(col_road, x_center=10.2):
+    """Add weathered white crosswalk zebra stripes across the 2-lane road."""
+    mat = bpy.data.materials.new("Crosswalk_VintageWhite")
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    tex_path = os.path.join(PROJECT_DIR, "textures", "prop_vending_cream.png")
+    if os.path.isfile(tex_path):
+        tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.load(tex_path, check_existing=True)
+        try:
+            tex.image.pack()
+        except Exception:
+            pass
+        mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    else:
+        bsdf.inputs["Base Color"].default_value = (0.85, 0.84, 0.80, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.72
+
+    import bmesh
+    bm = bmesh.new()
+    for sy in [-2.10, -1.40, -0.70, 0.0, 0.70, 1.40, 2.10]:
+        mat_m = Matrix.Translation((x_center, sy, 0.005)) @ Matrix.Diagonal((2.20, 0.38, 0.008, 1.0))
+        bmesh.ops.create_cube(bm, size=1.0, matrix=mat_m)
+    mesh = bpy.data.meshes.new("Crosswalk_Stripes_Mesh")
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new("Crosswalk_Stripes", mesh)
+    obj.data.materials.append(mat)
+    col_road.objects.link(obj)
+    return obj
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +231,7 @@ def setup_lighting_and_camera(col_lc):
 def build_street_scene():
     clear_scene()
 
-    # Load all GLB asset meshes (using korean_vintage_postbox & stylized_broadleaf_tree)
+    # Load all GLB asset meshes (street base, vintage props, and 3 vintage vehicles)
     asset_names = [
         "road_segment",
         "curbstone",
@@ -212,6 +243,15 @@ def build_street_scene():
         "stylized_broadleaf_tree",
         "korean_vintage_postbox",
         "trash_can",
+        "vintage_sedan",
+        "vintage_blue_truck",
+        "vintage_fuel_tanker",
+        "park_bench",
+        "traffic_light",
+        "fire_hydrant",
+        "bollard",
+        "bus_stop",
+        "vending_machine",
     ]
     meshes = {name: import_glb_mesh(name) for name in asset_names}
 
@@ -224,11 +264,13 @@ def build_street_scene():
     col_trees_poles = get_or_create_collection("06_Trees_And_Poles")
     col_props = get_or_create_collection("07_Street_Props")
     col_wires = get_or_create_collection("08_Overhead_Wires")
-    col_lc = get_or_create_collection("09_Lighting_And_Camera")
+    col_vehicles = get_or_create_collection("09_Vehicles")
+    col_lc = get_or_create_collection("10_Lighting_And_Camera")
 
-    # 1. Road: 6 x 4m segments along X = -10..+10 (total 24m road, Y in [-3, +3])
+    # 1. Road: 6 x 4m segments along X = -10..+10 (total 24m road, Y in [-3, +3]) + Crosswalk
     for i, x in enumerate([-10.0, -6.0, -2.0, 2.0, 6.0, 10.0]):
         place_instance(f"Road_{i:02d}", meshes["road_segment"], col_road, location=(x, 0.0, 0.0))
+    add_crosswalk(col_road, x_center=10.2)
 
     # 2. Curbstones: 12 x 2m segments on North (+Y=3.10) and South (-Y=-3.10)
     x_2m = [-11.0 + 2.0 * i for i in range(12)]
@@ -296,7 +338,7 @@ def build_street_scene():
             scale=scl,
         )
 
-    south_trees = [(-7.5, 0.82, 2.2), (1.0, 0.76, 0.9), (8.5, 0.84, 4.1)]
+    south_trees = [(-11.2, 0.82, 2.2), (2.2, 0.76, 0.9), (9.0, 0.84, 4.1)]
     for i, (tx, scl, rz) in enumerate(south_trees):
         place_instance(
             f"BroadleafTree_S_{i:02d}",
@@ -317,7 +359,7 @@ def build_street_scene():
         scale=1.02,
     )
 
-    # 8. Street Props: Korean Vintage Postbox, Trash Cans, Flower Pots
+    # 8. Street Props: Postbox, Trash Cans, Flower Pots, Benches, Vending Machine, Bus Stop, Hydrant, Bollards, Traffic Light
     place_instance(
         "KoreanVintagePostbox_Main",
         meshes["korean_vintage_postbox"],
@@ -329,20 +371,44 @@ def build_street_scene():
     place_instance("TrashCan_North_01", meshes["trash_can"], col_props, location=(1.45, 3.95, 0.16), rotation_z=0.0)
     place_instance("TrashCan_South_01", meshes["trash_can"], col_props, location=(-5.8, -3.95, 0.16), rotation_z=math.pi)
 
+    # Park Benches along the fence sidewalk
+    place_instance("ParkBench_01", meshes["park_bench"], col_props, location=(-5.8, 6.42, 0.16), rotation_z=0.0)
+    place_instance("ParkBench_02", meshes["park_bench"], col_props, location=(4.2, 6.42, 0.16), rotation_z=0.0)
+
+    # Retro Beverage Vending Machine neatly beside the park entrance
+    place_instance("VendingMachine_Main", meshes["vending_machine"], col_props, location=(-1.45, 6.62, 0.16), rotation_z=0.0)
+
+    # Bus Stop Signpost near sidewalk curb
+    place_instance("BusStop_Main", meshes["bus_stop"], col_props, location=(2.65, 3.72, 0.16), rotation_z=0.0)
+
+    # Fire Hydrant & Corner Bollards near curbstone
+    place_instance("FireHydrant_Main", meshes["fire_hydrant"], col_props, location=(-6.25, 3.55, 0.16), rotation_z=0.0)
+    for bi, bx in enumerate([6.8, 7.8, 8.8]):
+        place_instance(f"Bollard_{bi:02d}", meshes["bollard"], col_props, location=(bx, 3.45, 0.16))
+
+    # Traffic Light at the crosswalk
+    place_instance("TrafficLight_Main", meshes["traffic_light"], col_props, location=(9.15, 3.60, 0.16), rotation_z=0.0)
+
     flower_pot_spots = [
         # Flanking the park fence entrance at X = 1.0
         (-0.35, 6.72, 0.0, 1.05),
         (2.35, 6.72, 1.2, 1.05),
-        # Lining the fence edge
-        (-4.80, 6.72, 0.6, 0.95),
-        (-2.80, 6.72, 2.1, 1.00),
-        (5.20, 6.72, 1.7, 0.95),
-        (7.20, 6.72, 3.0, 1.00),
+        # Accent planters along the fence
+        (-3.60, 6.72, 2.1, 1.00),
+        (6.40, 6.72, 1.7, 0.95),
     ]
     for i, (fx, fy, rz, scl) in enumerate(flower_pot_spots):
         place_instance(f"FlowerPot_{i:02d}", meshes["flower_pot"], col_props, location=(fx, fy, 0.16), rotation_z=rz, scale=scl)
 
-    # 9. Lighting & Camera
+    # 9. Vintage Vehicles on the 2-lane road (Z = 0.0)
+    # Vintage Sedan heading -X in North lane
+    place_instance("VintageSedan_01", meshes["vintage_sedan"], col_vehicles, location=(-3.4, 1.45, 0.0), rotation_z=math.pi)
+    # Korean 1-Ton Blue Truck heading +X in South lane
+    place_instance("VintageBlueTruck_01", meshes["vintage_blue_truck"], col_vehicles, location=(-0.6, -1.42, 0.0), rotation_z=0.0)
+    # Vintage Fuel Tanker Truck heading -X in North lane behind the sedan
+    place_instance("VintageFuelTanker_01", meshes["vintage_fuel_tanker"], col_vehicles, location=(4.8, 1.42, 0.0), rotation_z=math.pi)
+
+    # 10. Lighting & Camera
     setup_lighting_and_camera(col_lc)
 
     # Save .blend file

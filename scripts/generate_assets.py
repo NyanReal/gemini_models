@@ -257,12 +257,12 @@ def build_sidewalk_block():
     clear_scene()
     parts = []
 
-    mat_grout = make_material("Sidewalk_Grout", (0.28, 0.27, 0.26), roughness=0.92)
-    mat_base = make_material("Sidewalk_ConcreteBase", (0.42, 0.41, 0.39), roughness=0.88)
-    mat_tile_a = make_material("Sidewalk_Tile_A", (0.64, 0.61, 0.56), roughness=0.82)
-    mat_tile_b = make_material("Sidewalk_Tile_B", (0.58, 0.56, 0.52), roughness=0.84)
-    mat_tile_c = make_material("Sidewalk_Tile_C", (0.68, 0.64, 0.58), roughness=0.80)
-    mat_border = make_material("Sidewalk_BorderTile", (0.56, 0.44, 0.38), roughness=0.82)
+    mat_grout = make_material("Sidewalk_Grout", (0.24, 0.23, 0.21), roughness=0.94)
+    mat_base = make_textured_material("Sidewalk_ConcreteBase", "fence_vintage_stone.png", roughness=0.90)
+    mat_tile_a = make_textured_material("Sidewalk_Tile_A", "sidewalk_vintage_paver.png", roughness=0.86)
+    mat_tile_b = make_textured_material("Sidewalk_Tile_B", "sidewalk_vintage_paver.png", roughness=0.88, tint=(0.90, 0.89, 0.87))
+    mat_tile_c = make_textured_material("Sidewalk_Tile_C", "sidewalk_vintage_paver.png", roughness=0.84, tint=(1.04, 1.01, 0.96))
+    mat_border = make_textured_material("Sidewalk_BorderTile", "sidewalk_vintage_paver.png", roughness=0.86, tint=(0.88, 0.72, 0.64))
 
     # Solid concrete sub-base (Z: 0.0 to 0.135)
     bm = bmesh.new()
@@ -313,11 +313,16 @@ def build_sidewalk_block():
 
     for idx, bm_t in enumerate(tile_bms):
         if len(bm_t.verts) > 0:
-            parts.append(create_mesh_object(f"SW_Tiles_{idx}", bm_t, tile_mats[idx]))
+            tobj = create_mesh_object(f"SW_Tiles_{idx}", bm_t, tile_mats[idx])
+            apply_box_uv(tobj, scale_u=0.5, scale_v=0.5)
+            parts.append(tobj)
         else:
             bm_t.free()
 
-    return finalize_and_export(parts, "sidewalk_block")
+    for p in parts[:2]:
+        apply_box_uv(p, scale_u=0.5, scale_v=0.5)
+
+    return finalize_and_export(parts, "sidewalk_block", preserve_uvs=True)
 
 
 # ---------------------------------------------------------------------------
@@ -327,35 +332,43 @@ def build_road_segment():
     clear_scene()
     parts = []
 
-    mat_asphalt = make_material("Road_Asphalt", (0.14, 0.145, 0.155), roughness=0.90)
-    mat_asphalt_edge = make_material("Road_Gutter", (0.22, 0.22, 0.23), roughness=0.88)
-    mat_yellow = make_material("Road_Line_Yellow", (0.92, 0.68, 0.10), roughness=0.55)
-    mat_white = make_material("Road_Line_White", (0.88, 0.88, 0.86), roughness=0.55)
+    mat_asphalt = make_textured_material("Road_VintageAsphalt", "road_vintage_asphalt.png", roughness=0.92)
+    mat_asphalt_edge = make_textured_material("Road_VintageGutter", "fence_vintage_stone.png", roughness=0.90, tint=(0.62, 0.62, 0.60))
+    mat_yellow = make_textured_material("Road_Line_Yellow", "pole_vintage_hazard.png", roughness=0.68)
+    mat_white = make_textured_material("Road_Line_White", "prop_vending_cream.png", roughness=0.68)
 
     # Main asphalt deck (Z: -0.12 to 0.0)
     bm = bmesh.new()
     add_box(bm, (4.0, 5.4, 0.12), center=(0, 0, -0.06))
-    parts.append(create_mesh_object("Road_AsphaltDeck", bm, mat_asphalt))
+    deck_obj = create_mesh_object("Road_AsphaltDeck", bm, mat_asphalt)
+    apply_box_uv(deck_obj, scale_u=0.25, scale_v=1.0 / 5.4)
+    parts.append(deck_obj)
 
     # Concrete gutter strips along both road edges (Y: +/- 2.7 to +/- 3.0)
     bm = bmesh.new()
     add_box(bm, (4.0, 0.30, 0.12), center=(0, 2.85, -0.06))
     add_box(bm, (4.0, 0.30, 0.12), center=(0, -2.85, -0.06))
-    parts.append(create_mesh_object("Road_Gutters", bm, mat_asphalt_edge))
+    g_obj = create_mesh_object("Road_Gutters", bm, mat_asphalt_edge)
+    apply_box_uv(g_obj, scale_u=0.5, scale_v=0.5)
+    parts.append(g_obj)
 
     # Double yellow center line (Z = 0.003)
     bm = bmesh.new()
     add_box(bm, (4.0, 0.09, 0.006), center=(0, 0.09, 0.003))
     add_box(bm, (4.0, 0.09, 0.006), center=(0, -0.09, 0.003))
-    parts.append(create_mesh_object("Road_CenterYellow", bm, mat_yellow))
+    y_obj = create_mesh_object("Road_CenterYellow", bm, mat_yellow)
+    apply_box_uv(y_obj, scale_u=0.5, scale_v=1.0)
+    parts.append(y_obj)
 
-    # White solid edge lines + subtle crosswalk/dashed shoulder ticks
+    # White solid edge lines
     bm = bmesh.new()
     add_box(bm, (4.0, 0.10, 0.006), center=(0, 2.55, 0.003))
     add_box(bm, (4.0, 0.10, 0.006), center=(0, -2.55, 0.003))
-    parts.append(create_mesh_object("Road_EdgeWhite", bm, mat_white))
+    w_obj = create_mesh_object("Road_EdgeWhite", bm, mat_white)
+    apply_box_uv(w_obj, scale_u=0.5, scale_v=1.0)
+    parts.append(w_obj)
 
-    return finalize_and_export(parts, "road_segment")
+    return finalize_and_export(parts, "road_segment", preserve_uvs=True)
 
 
 # ---------------------------------------------------------------------------
@@ -365,9 +378,9 @@ def build_curbstone():
     clear_scene()
     parts = []
 
-    mat_granite_a = make_material("Curb_Granite_Light", (0.55, 0.55, 0.54), roughness=0.78)
-    mat_granite_b = make_material("Curb_Granite_Mid", (0.49, 0.49, 0.48), roughness=0.80)
-    mat_mortar = make_material("Curb_Mortar", (0.30, 0.30, 0.29), roughness=0.92)
+    mat_granite_a = make_textured_material("Curb_Granite_Light", "fence_vintage_stone.png", roughness=0.84, tint=(1.08, 1.08, 1.05))
+    mat_granite_b = make_textured_material("Curb_Granite_Mid", "fence_vintage_stone.png", roughness=0.86, tint=(0.94, 0.94, 0.92))
+    mat_mortar = make_material("Curb_Mortar", (0.26, 0.26, 0.24), roughness=0.94)
 
     # 2 granite blocks per 2m segment (each 0.99m long) with a beveled road-facing chamfer
     for idx, xc in enumerate([-0.50, 0.50]):
@@ -400,7 +413,10 @@ def build_curbstone():
     add_box(bm, (0.014, 0.19, 0.152), center=(0.0, 0.0, 0.076))
     parts.append(create_mesh_object("Curb_Mortar", bm, mat_mortar))
 
-    return finalize_and_export(parts, "curbstone")
+    for p in parts:
+        apply_box_uv(p, scale_u=0.8, scale_v=1.0, z_range=(0.0, 0.16))
+
+    return finalize_and_export(parts, "curbstone", preserve_uvs=True)
 
 
 # ---------------------------------------------------------------------------
@@ -410,8 +426,8 @@ def build_flower_pot():
     clear_scene()
     parts = []
 
-    mat_pot = make_material("Pot_Terracotta", (0.68, 0.34, 0.21), roughness=0.72)
-    mat_pot_rim = make_material("Pot_Terracotta_Rim", (0.74, 0.39, 0.25), roughness=0.68)
+    mat_pot = make_textured_material("Pot_Terracotta", "pot_vintage_terracotta.png", roughness=0.78)
+    mat_pot_rim = make_textured_material("Pot_Terracotta_Rim", "pot_vintage_terracotta.png", roughness=0.74, tint=(1.06, 1.04, 1.02))
     mat_soil = make_material("Pot_Soil", (0.16, 0.11, 0.07), roughness=0.96)
     mat_stem = make_material("Flower_Stem", (0.17, 0.42, 0.15), roughness=0.68)
     mat_leaf = make_material("Flower_Leaf", (0.20, 0.50, 0.17), roughness=0.62)
@@ -908,9 +924,9 @@ def build_trash_can():
     clear_scene()
     parts = []
 
-    mat_frame = make_material("Trash_DarkFrame", (0.16, 0.18, 0.20), roughness=0.45, metallic=0.78)
-    mat_body = make_material("Trash_SteelBody", (0.36, 0.42, 0.45), roughness=0.40, metallic=0.62)
-    mat_accent = make_material("Trash_AccentGreen", (0.14, 0.52, 0.38), roughness=0.45, metallic=0.15)
+    mat_frame = make_textured_material("Trash_DarkFrame", "fence_vintage_iron.png", roughness=0.56, metallic=0.68)
+    mat_body = make_textured_material("Trash_SteelBody", "trash_vintage_body.png", roughness=0.55, metallic=0.52)
+    mat_accent = make_textured_material("Trash_AccentGreen", "trash_vintage_body.png", roughness=0.55, metallic=0.15, tint=(0.45, 1.15, 0.85))
     mat_interior = make_material("Trash_Interior", (0.05, 0.05, 0.06), roughness=0.92)
 
     # Base plinth & corner support frame (Z: 0.0 to 0.90)
@@ -946,7 +962,10 @@ def build_trash_can():
     add_box(bm_int, (0.34, 0.30, 0.19), center=(0, 0, 0.765))
     parts.append(create_mesh_object("Trash_Interior", bm_int, mat_interior))
 
-    return finalize_and_export(parts, "trash_can")
+    for p in parts:
+        apply_box_uv(p, scale_u=1.5, scale_v=1.0, z_range=(0.0, 0.96))
+
+    return finalize_and_export(parts, "trash_can", preserve_uvs=True)
 
 
 # ---------------------------------------------------------------------------

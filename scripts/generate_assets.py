@@ -32,6 +32,7 @@ from mathutils import Vector, Matrix, Euler
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
 EXPORT_DIR = os.path.join(PROJECT_DIR, "exports")
+TEXTURE_DIR = os.path.join(PROJECT_DIR, "textures")
 os.makedirs(EXPORT_DIR, exist_ok=True)
 
 
@@ -60,6 +61,85 @@ def make_material(name, color, roughness=0.7, metallic=0.0, emission=None, emiss
         if "Emission Strength" in bsdf.inputs:
             bsdf.inputs["Emission Strength"].default_value = emission_strength
     return mat
+
+
+def make_textured_material(name, texture_filename, roughness=0.75, metallic=0.0, tint=None):
+    """Create a glTF-ready Principled BSDF material driven by an image texture in textures/."""
+    if name in bpy.data.materials:
+        return bpy.data.materials[name]
+    tex_path = os.path.join(TEXTURE_DIR, texture_filename)
+    if not os.path.isfile(tex_path):
+        raise FileNotFoundError(f"Missing texture: {tex_path}. Run scripts/generate_vintage_textures.py first.")
+
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    if bsdf is None:
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+
+    tex_node = nt.nodes.new("ShaderNodeTexImage")
+    img = bpy.data.images.load(tex_path, check_existing=True)
+    try:
+        img.pack()
+    except Exception:
+        pass
+    tex_node.image = img
+    tex_node.location = (-520, 300)
+
+    if tint is not None:
+        mix_node = nt.nodes.new("ShaderNodeMix")
+        mix_node.data_type = "RGBA"
+        mix_node.blend_type = "MULTIPLY"
+        mix_node.inputs["Factor"].default_value = 1.0
+        mix_node.inputs[7].default_value = (tint[0], tint[1], tint[2], 1.0)
+        mix_node.location = (-240, 300)
+        nt.links.new(tex_node.outputs["Color"], mix_node.inputs[6])
+        nt.links.new(mix_node.outputs[2], bsdf.inputs["Base Color"])
+    else:
+        nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
+
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    return mat
+
+
+def apply_box_uv(obj, scale_u=1.0, scale_v=1.0, z_range=None):
+    """Triplanar box UV projection in world space so textures align cleanly without distortion."""
+    mesh = obj.data
+    if not mesh.uv_layers:
+        mesh.uv_layers.new(name="UVMap")
+    uv_layer = mesh.uv_layers.active.data
+    for poly in mesh.polygons:
+        n = poly.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for loop_idx in poly.loop_indices:
+            co = mesh.vertices[mesh.loops[loop_idx].vertex_index].co
+            if az >= ax and az >= ay:
+                u, v = co.x * scale_u, co.y * scale_v
+            elif ay >= ax:
+                u = co.x * scale_u
+                v = ((co.z - z_range[0]) / max(z_range[1] - z_range[0], 1e-5)) if z_range else (co.z * scale_v)
+            else:
+                u = co.y * scale_u
+                v = ((co.z - z_range[0]) / max(z_range[1] - z_range[0], 1e-5)) if z_range else (co.z * scale_v)
+            uv_layer[loop_idx].uv = (u, v)
+
+
+def apply_cylindrical_uv(obj, z_min=0.0, z_max=7.2, u_tiles=2.0):
+    """Cylindrical UV mapping around Z axis so concrete rain streaks & bottom moss map naturally."""
+    mesh = obj.data
+    if not mesh.uv_layers:
+        mesh.uv_layers.new(name="UVMap")
+    uv_layer = mesh.uv_layers.active.data
+    z_span = max(z_max - z_min, 1e-5)
+    for poly in mesh.polygons:
+        for loop_idx in poly.loop_indices:
+            co = mesh.vertices[mesh.loops[loop_idx].vertex_index].co
+            ang = math.atan2(co.y, co.x)
+            u = ((ang / (2.0 * math.pi)) + 0.5) * u_tiles
+            v = (co.z - z_min) / z_span
+            uv_layer[loop_idx].uv = (u, v)
 
 
 def create_mesh_object(name, bm, material=None, smooth=False):
@@ -126,7 +206,7 @@ def add_icosphere(bm, radius, subdivisions=2, center=(0, 0, 0), scale=(1, 1, 1),
     return ret
 
 
-def finalize_and_export(parts, asset_name):
+def finalize_and_export(parts, asset_name, preserve_uvs=False):
     """Join all part objects into one game-ready mesh at origin (0,0,0), UV unwrap, and export GLB."""
     bpy.ops.object.select_all(action="DESELECT")
     valid_parts = [p for p in parts if p is not None]
@@ -148,10 +228,11 @@ def finalize_and_export(parts, asset_name):
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.mesh.normals_make_consistent(inside=False)
-    try:
-        bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=0.02)
-    except Exception:
-        pass
+    if not preserve_uvs:
+        try:
+            bpy.ops.uv.smart_project(angle_limit=math.radians(66.0), island_margin=0.02)
+        except Exception:
+            pass
     bpy.ops.object.mode_set(mode="OBJECT")
 
     # Export GLB
@@ -440,46 +521,49 @@ def build_flower_pot():
 
 
 # ---------------------------------------------------------------------------
-# 5. Fence (울타리) - 2m modular wood-and-iron park/sidewalk fence
+# 5. Fence (울타리) - 2m modular vintage wood-and-iron park/sidewalk fence
 # ---------------------------------------------------------------------------
 def build_fence():
     clear_scene()
     parts = []
 
-    mat_metal = make_material("Fence_DarkIron", (0.14, 0.15, 0.17), roughness=0.45, metallic=0.75)
-    mat_wood = make_material("Fence_CedarWood", (0.48, 0.29, 0.15), roughness=0.76)
-    mat_wood_alt = make_material("Fence_CedarWood_Dark", (0.42, 0.24, 0.12), roughness=0.78)
-    mat_plinth = make_material("Fence_StoneBase", (0.48, 0.48, 0.46), roughness=0.85)
+    mat_metal = make_textured_material("Fence_VintageIron", "fence_vintage_iron.png", roughness=0.58, metallic=0.68)
+    mat_wood = make_textured_material("Fence_VintageWood_A", "fence_vintage_wood.png", roughness=0.84)
+    mat_wood_alt = make_textured_material(
+        "Fence_VintageWood_B", "fence_vintage_wood.png", roughness=0.86, tint=(0.86, 0.82, 0.78)
+    )
+    mat_plinth = make_textured_material("Fence_VintageStone", "fence_vintage_stone.png", roughness=0.90)
 
-    # Stone base curb under fence (optional subtle plinth, Z: 0.0 to 0.08)
+    # Stone base curb under fence (Z: 0.0 to 0.08)
     bm = bmesh.new()
     add_box(bm, (2.0, 0.14, 0.08), center=(0, 0, 0.04), bevel_width=0.006)
-    parts.append(create_mesh_object("Fence_Plinth", bm, mat_plinth))
+    plinth_obj = create_mesh_object("Fence_Plinth", bm, mat_plinth)
+    apply_box_uv(plinth_obj, scale_u=0.75, scale_v=1.0, z_range=(0.0, 0.08))
+    parts.append(plinth_obj)
 
     # Left & Right square metal posts at X = -0.96 and +0.96 (modularly meets neighbor at +/-1.0)
     bm = bmesh.new()
     for px in (-0.96, 0.96):
         add_box(bm, (0.08, 0.08, 0.96), center=(px, 0, 0.48), bevel_width=0.005)
-        # Decorative post cap
         add_box(bm, (0.105, 0.105, 0.03), center=(px, 0, 0.975), bevel_width=0.005)
-        # Base flange
         add_box(bm, (0.12, 0.12, 0.025), center=(px, 0, 0.092))
     # Top & bottom metal horizontal frame rails
     add_box(bm, (1.88, 0.045, 0.04), center=(0, 0, 0.88), bevel_width=0.003)
     add_box(bm, (1.88, 0.045, 0.04), center=(0, 0, 0.22), bevel_width=0.003)
-    parts.append(create_mesh_object("Fence_MetalFrame", bm, mat_metal))
+    metal_obj = create_mesh_object("Fence_MetalFrame", bm, mat_metal)
+    apply_box_uv(metal_obj, scale_u=1.2, scale_v=1.2)
+    parts.append(metal_obj)
 
-    # Horizontal warm cedar wood slats (4 clean slats between posts)
-    bm_w1 = bmesh.new()
-    bm_w2 = bmesh.new()
+    # Horizontal weathered cedar wood slats (4 clean slats, each mapped individually so grain & edge wear fit!)
     slat_zs = [0.34, 0.49, 0.64, 0.79]
     for i, sz in enumerate(slat_zs):
-        target = bm_w1 if i % 2 == 0 else bm_w2
-        add_box(target, (1.86, 0.028, 0.11), center=(0, 0, sz), bevel_width=0.004)
-    parts.append(create_mesh_object("Fence_Wood_A", bm_w1, mat_wood))
-    parts.append(create_mesh_object("Fence_Wood_B", bm_w2, mat_wood_alt))
+        bm_s = bmesh.new()
+        add_box(bm_s, (1.86, 0.028, 0.11), center=(0, 0, sz), bevel_width=0.004)
+        slat_obj = create_mesh_object(f"Fence_Wood_{i}", bm_s, mat_wood if i % 2 == 0 else mat_wood_alt)
+        apply_box_uv(slat_obj, scale_u=0.54, scale_v=1.0, z_range=(sz - 0.055, sz + 0.055))
+        parts.append(slat_obj)
 
-    return finalize_and_export(parts, "fence")
+    return finalize_and_export(parts, "fence", preserve_uvs=True)
 
 
 # ---------------------------------------------------------------------------
@@ -546,19 +630,21 @@ def build_lawn_patch():
 
 
 # ---------------------------------------------------------------------------
-# 7. Utility Pole (전봇대) - 7.2m Korean concrete utility pole + transformer + lamp
+# 7. Utility Pole (전봇대) - 7.2m vintage Korean concrete utility pole + transformer + lamp
 # ---------------------------------------------------------------------------
 def build_utility_pole():
     clear_scene()
     parts = []
 
-    mat_concrete = make_material("Pole_Concrete", (0.58, 0.58, 0.56), roughness=0.88)
-    mat_steel = make_material("Pole_GalvanizedSteel", (0.48, 0.50, 0.52), roughness=0.42, metallic=0.80)
-    mat_dark_metal = make_material("Pole_DarkMetal", (0.20, 0.22, 0.24), roughness=0.45, metallic=0.75)
-    mat_insulator = make_material("Pole_InsulatorCeramic", (0.42, 0.18, 0.12), roughness=0.25, metallic=0.05)
-    mat_transformer = make_material("Pole_Transformer", (0.46, 0.49, 0.50), roughness=0.50, metallic=0.55)
-    mat_hazard_y = make_material("Pole_HazardYellow", (0.94, 0.76, 0.08), roughness=0.55)
-    mat_hazard_b = make_material("Pole_HazardBlack", (0.08, 0.08, 0.09), roughness=0.60)
+    mat_concrete = make_textured_material("Pole_VintageConcrete", "pole_vintage_concrete.png", roughness=0.90)
+    mat_steel = make_textured_material("Pole_VintageSteel", "pole_vintage_metal.png", roughness=0.55, metallic=0.70)
+    mat_dark_metal = make_textured_material("Pole_VintageDarkMetal", "fence_vintage_iron.png", roughness=0.52, metallic=0.72)
+    mat_insulator = make_material("Pole_InsulatorCeramic", (0.42, 0.18, 0.12), roughness=0.28, metallic=0.05)
+    mat_transformer = make_textured_material(
+        "Pole_VintageTransformer", "pole_vintage_metal.png", roughness=0.60, metallic=0.50, tint=(0.94, 0.96, 0.95)
+    )
+    mat_hazard_y = make_textured_material("Pole_VintageHazardY", "pole_vintage_hazard.png", roughness=0.68)
+    mat_hazard_b = make_textured_material("Pole_VintageHazardB", "fence_vintage_iron.png", roughness=0.72, metallic=0.10)
     mat_lamp_glow = make_material(
         "Pole_LampGlow",
         (1.0, 0.92, 0.72),
@@ -567,20 +653,26 @@ def build_utility_pole():
         emission_strength=4.5,
     )
 
-    # Main tapered concrete pole (Z: 0.0 to 7.2m)
+    # Main tapered concrete pole (Z: 0.0 to 7.2m) with cylindrical UV for vertical rain streaks & base moss
     bm = bmesh.new()
     add_cylinder(bm, radius1=0.20, radius2=0.115, depth=7.2, segments=16, center=(0, 0, 3.6))
-    parts.append(create_mesh_object("Pole_ConcreteShaft", bm, mat_concrete, smooth=True))
+    shaft_obj = create_mesh_object("Pole_ConcreteShaft", bm, mat_concrete, smooth=True)
+    apply_cylindrical_uv(shaft_obj, z_min=0.0, z_max=7.2, u_tiles=2.0)
+    parts.append(shaft_obj)
 
-    # Yellow-black reflective safety bands near base (Z: 0.75 to 1.45)
+    # Yellow-black weathered safety bands near base (Z: 0.75 to 1.45)
     bm_y = bmesh.new()
     bm_b = bmesh.new()
     for i in range(6):
         bz = 0.80 + i * 0.11
         r = 0.20 - (bz / 7.2) * (0.20 - 0.115) + 0.004
         add_cylinder(bm_y if i % 2 == 0 else bm_b, radius1=r, radius2=r - 0.001, depth=0.108, segments=16, center=(0, 0, bz))
-    parts.append(create_mesh_object("Pole_HazardY", bm_y, mat_hazard_y, smooth=True))
-    parts.append(create_mesh_object("Pole_HazardB", bm_b, mat_hazard_b, smooth=True))
+    hy_obj = create_mesh_object("Pole_HazardY", bm_y, mat_hazard_y, smooth=True)
+    apply_cylindrical_uv(hy_obj, z_min=0.70, z_max=1.50, u_tiles=2.0)
+    hb_obj = create_mesh_object("Pole_HazardB", bm_b, mat_hazard_b, smooth=True)
+    apply_cylindrical_uv(hb_obj, z_min=0.70, z_max=1.50, u_tiles=2.0)
+    parts.append(hy_obj)
+    parts.append(hb_obj)
 
     # Steel crossarms (완철) at Z=6.3m and Z=6.85m (aligned along Y, perpendicular to street X)
     bm_steel = bmesh.new()
@@ -588,9 +680,7 @@ def build_utility_pole():
 
     for arm_z, arm_len in [(6.30, 1.50), (6.85, 1.75)]:
         add_box(bm_steel, (0.075, arm_len, 0.075), center=(0.0, 0.0, arm_z))
-        # Collar clamp around pole
         add_cylinder(bm_steel, radius1=0.145, radius2=0.145, depth=0.12, segments=12, center=(0, 0, arm_z))
-        # Diagonal V-braces underneath
         for side in (-1, 1):
             add_box(
                 bm_steel,
@@ -598,7 +688,6 @@ def build_utility_pole():
                 center=(0.0, side * 0.27, arm_z - 0.20),
                 rot=(side * 0.62, 0, 0),
             )
-        # 3 ceramic insulators per crossarm
         for iy in (-arm_len * 0.42, 0.0, arm_len * 0.42):
             add_cylinder(bm_steel, radius1=0.015, radius2=0.015, depth=0.10, segments=8, center=(0.0, iy, arm_z + 0.08))
             add_cylinder(bm_ins, radius1=0.045, radius2=0.038, depth=0.05, segments=10, center=(0.0, iy, arm_z + 0.14))
@@ -629,23 +718,30 @@ def build_utility_pole():
         center=(0.0, -0.62, 5.65),
         rot=(1.22, 0, 0),
     )
-    parts.append(create_mesh_object("Pole_SteelHardware", bm_steel, mat_steel, smooth=True))
-    parts.append(create_mesh_object("Pole_Insulators", bm_ins, mat_insulator, smooth=True))
+    steel_obj = create_mesh_object("Pole_SteelHardware", bm_steel, mat_steel, smooth=True)
+    apply_box_uv(steel_obj, scale_u=1.0, scale_v=1.0)
+    ins_obj = create_mesh_object("Pole_Insulators", bm_ins, mat_insulator, smooth=True)
+    apply_box_uv(ins_obj, scale_u=2.0, scale_v=2.0)
+    parts.append(steel_obj)
+    parts.append(ins_obj)
 
     # Streetlamp luminaire housing & emissive LED lens
     bm_lamp = bmesh.new()
     add_box(bm_lamp, (0.24, 0.44, 0.09), center=(0.0, -1.24, 5.86), bevel_width=0.02, bevel_segments=2)
-    parts.append(create_mesh_object("Pole_LampHousing", bm_lamp, mat_dark_metal, smooth=True))
+    lamp_obj = create_mesh_object("Pole_LampHousing", bm_lamp, mat_dark_metal, smooth=True)
+    apply_box_uv(lamp_obj, scale_u=1.5, scale_v=1.5)
+    parts.append(lamp_obj)
 
     bm_glow = bmesh.new()
     add_box(bm_glow, (0.18, 0.34, 0.025), center=(0.0, -1.24, 5.81))
-    parts.append(create_mesh_object("Pole_LampLens", bm_glow, mat_lamp_glow))
+    glow_obj = create_mesh_object("Pole_LampLens", bm_glow, mat_lamp_glow)
+    apply_box_uv(glow_obj, scale_u=2.0, scale_v=2.0)
+    parts.append(glow_obj)
 
     # Pole-mounted cylindrical transformer (변압기) on +X side at Z = 4.95m
     bm_tx = bmesh.new()
     add_cylinder(bm_tx, radius1=0.24, radius2=0.24, depth=0.76, segments=16, center=(0.40, 0.0, 4.95))
     add_cylinder(bm_tx, radius1=0.255, radius2=0.255, depth=0.04, segments=16, center=(0.40, 0.0, 5.34))
-    # Cooling fins around transformer
     for f in range(6):
         ang = f * (2.0 * math.pi / 6.0)
         add_box(
@@ -654,18 +750,21 @@ def build_utility_pole():
             center=(0.40 + math.cos(ang) * 0.25, math.sin(ang) * 0.25, 4.95),
             rot=(0, 0, ang),
         )
-    # Mounting brackets
     add_box(bm_tx, (0.28, 0.10, 0.05), center=(0.18, 0.0, 5.20))
     add_box(bm_tx, (0.28, 0.10, 0.05), center=(0.18, 0.0, 4.70))
-    parts.append(create_mesh_object("Pole_Transformer", bm_tx, mat_transformer, smooth=True))
+    tx_obj = create_mesh_object("Pole_Transformer", bm_tx, mat_transformer, smooth=True)
+    apply_box_uv(tx_obj, scale_u=1.2, scale_v=1.2)
+    parts.append(tx_obj)
 
     # Transformer top ceramic bushings
     bm_tb = bmesh.new()
     for by in (-0.09, 0.09):
         add_cylinder(bm_tb, radius1=0.032, radius2=0.022, depth=0.16, segments=8, center=(0.40, by, 5.44))
-    parts.append(create_mesh_object("Pole_TxBushings", bm_tb, mat_insulator, smooth=True))
+    tb_obj = create_mesh_object("Pole_TxBushings", bm_tb, mat_insulator, smooth=True)
+    apply_box_uv(tb_obj, scale_u=2.0, scale_v=2.0)
+    parts.append(tb_obj)
 
-    return finalize_and_export(parts, "utility_pole")
+    return finalize_and_export(parts, "utility_pole", preserve_uvs=True)
 
 
 # ---------------------------------------------------------------------------

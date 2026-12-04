@@ -5,3 +5,11 @@
 # Python cache
 __pycache__/
 *.pyc
+
+# UE5 build & cache artifacts
+ue/IslandBeach/Binaries/
+ue/IslandBeach/Intermediate/
+ue/IslandBeach/Saved/
+ue/IslandBeach/DerivedDataCache/
+ue/IslandBeach/.vs/
+

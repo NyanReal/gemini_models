@@ -60,7 +60,8 @@ def get_or_create_collection(name, parent=None):
 
 
 def import_glb_mesh(asset_name):
-    """Import a GLB from exports/<asset_name>.glb and return its mesh data-block."""
+    """Import a GLB from exports/<asset_name>.glb (supporting multi-mesh hierarchies)
+    and return a single joined, instancable mesh data-block with transforms applied."""
     glb_path = os.path.join(EXPORT_DIR, f"{asset_name}.glb")
     if not os.path.isfile(glb_path):
         raise FileNotFoundError(f"Missing GLB file: {glb_path}. Run scripts/generate_assets.py first.")
@@ -70,26 +71,27 @@ def import_glb_mesh(asset_name):
     after = set(bpy.data.objects)
     imported_objs = list(after - before)
 
-    mesh_obj = None
-    for obj in imported_objs:
-        if obj.type == "MESH":
-            mesh_obj = obj
-            break
-
-    if mesh_obj is None:
+    mesh_objs = [obj for obj in imported_objs if obj.type == "MESH"]
+    if not mesh_objs:
         raise RuntimeError(f"No mesh object found in {glb_path}")
 
-    # Apply any importer root rotation/scale into mesh data so instances sit cleanly at Z-up
+    # Clear parent while keeping world transform, apply transforms, and join multi-part GLBs
     bpy.ops.object.select_all(action="DESELECT")
-    mesh_obj.select_set(True)
-    bpy.context.view_layer.objects.active = mesh_obj
-    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    for obj in mesh_objs:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = mesh_objs[0]
+    bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
-    mesh_data = mesh_obj.data
+    if len(mesh_objs) > 1:
+        bpy.ops.object.join()
+
+    joined_obj = bpy.context.view_layer.objects.active
+    mesh_data = joined_obj.data
     mesh_data.name = f"{asset_name}_GLB_Mesh"
 
-    # Remove temporary imported objects from scene (we will instance mesh_data cleanly)
-    for obj in imported_objs:
+    # Remove all temporary imported objects (meshes + empty roots) from scene
+    for obj in list(set(bpy.data.objects) - before):
         bpy.data.objects.remove(obj, do_unlink=True)
 
     return mesh_data
@@ -198,7 +200,7 @@ def setup_lighting_and_camera(col_lc):
 def build_street_scene():
     clear_scene()
 
-    # Load all 10 GLB asset meshes
+    # Load all GLB asset meshes (using korean_vintage_postbox & stylized_broadleaf_tree)
     asset_names = [
         "road_segment",
         "curbstone",
@@ -207,8 +209,8 @@ def build_street_scene():
         "fence",
         "flower_pot",
         "utility_pole",
-        "street_tree",
-        "mailbox",
+        "stylized_broadleaf_tree",
+        "korean_vintage_postbox",
         "trash_can",
     ]
     meshes = {name: import_glb_mesh(name) for name in asset_names}
@@ -282,17 +284,47 @@ def build_street_scene():
                 material=wire_mat,
             )
 
-    # 7. Street Trees alternating along North and South sidewalks
-    north_trees = [(-11.0, 0.96, 0.4), (-4.0, 1.05, 1.8), (4.0, 0.98, 3.1), (11.0, 1.06, 5.0)]
+    # 7. Stylized Broadleaf Trees along North/South sidewalks and park lawn
+    north_trees = [(-11.0, 0.78, 0.4), (-4.0, 0.84, 1.8), (4.0, 0.80, 3.1), (11.0, 0.86, 5.0)]
     for i, (tx, scl, rz) in enumerate(north_trees):
-        place_instance(f"StreetTree_N_{i:02d}", meshes["street_tree"], col_trees_poles, location=(tx, 3.95, 0.16), rotation_z=rz, scale=scl)
+        place_instance(
+            f"BroadleafTree_N_{i:02d}",
+            meshes["stylized_broadleaf_tree"],
+            col_trees_poles,
+            location=(tx, 4.15, 0.16),
+            rotation_z=rz,
+            scale=scl,
+        )
 
-    south_trees = [(-7.5, 1.02, 2.2), (1.0, 0.94, 0.9), (8.5, 1.04, 4.1)]
+    south_trees = [(-7.5, 0.82, 2.2), (1.0, 0.76, 0.9), (8.5, 0.84, 4.1)]
     for i, (tx, scl, rz) in enumerate(south_trees):
-        place_instance(f"StreetTree_S_{i:02d}", meshes["street_tree"], col_trees_poles, location=(tx, -3.95, 0.16), rotation_z=rz, scale=scl)
+        place_instance(
+            f"BroadleafTree_S_{i:02d}",
+            meshes["stylized_broadleaf_tree"],
+            col_trees_poles,
+            location=(tx, -4.15, 0.16),
+            rotation_z=rz,
+            scale=scl,
+        )
 
-    # 8. Street Props: Mailbox, Trash Cans, Flower Pots
-    place_instance("Mailbox_Main", meshes["mailbox"], col_props, location=(-1.55, 3.95, 0.16), rotation_z=0.0)
+    # Extra larger park tree on the lawn behind the fence for depth
+    place_instance(
+        "BroadleafTree_Park_00",
+        meshes["stylized_broadleaf_tree"],
+        col_trees_poles,
+        location=(6.2, 9.4, 0.16),
+        rotation_z=2.5,
+        scale=1.02,
+    )
+
+    # 8. Street Props: Korean Vintage Postbox, Trash Cans, Flower Pots
+    place_instance(
+        "KoreanVintagePostbox_Main",
+        meshes["korean_vintage_postbox"],
+        col_props,
+        location=(-1.55, 3.95, 0.16),
+        rotation_z=0.0,
+    )
 
     place_instance("TrashCan_North_01", meshes["trash_can"], col_props, location=(1.45, 3.95, 0.16), rotation_z=0.0)
     place_instance("TrashCan_South_01", meshes["trash_can"], col_props, location=(-5.8, -3.95, 0.16), rotation_z=math.pi)
